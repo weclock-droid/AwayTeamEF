@@ -990,6 +990,16 @@ CROSSHAIR
 */
 
 
+typedef struct {
+	vec3_t origin;
+	int time;
+	qboolean shieldHit;
+} dmgInd_t;
+
+static dmgInd_t s_dmgInd[4];
+static int s_dmgIndNext = 0;
+static int s_lastShieldHitTime = -1000;
+
 /*
 =================
 CG_DrawCrosshair
@@ -1100,9 +1110,204 @@ static void CG_DrawCrosshair(void) {
 
 	hShader = cgs.media.crosshairShader[ cg_drawCrosshair.integer % NUM_CROSSHAIRS ];
 
+	// Modern friendly/hostile crosshair tinting + compact LCARS target health bar
+	qboolean hasHostileTarget = qfalse;
+	gentity_t *targetEnt = NULL;
+	if ( cg_modernWeapons.integer && cg.crosshairClientNum > 0 && cg.crosshairClientNum < ENTITYNUM_WORLD && ( cg.time - cg.crosshairClientTime ) < 200 ) {
+		gentity_t *crossEnt = &g_entities[cg.crosshairClientNum];
+		gentity_t *pEnt = &g_entities[0];
+		if ( crossEnt->client && crossEnt->health > 0 && pEnt->client ) {
+			vec4_t xColor;
+			if ( pEnt->client->playerTeam == crossEnt->client->playerTeam ) {
+				xColor[0] = 0.25f; xColor[1] = 1.0f; xColor[2] = 0.45f; xColor[3] = 0.95f;
+			} else {
+				xColor[0] = 1.0f; xColor[1] = 0.30f; xColor[2] = 0.22f; xColor[3] = 0.95f;
+				hasHostileTarget = qtrue;
+				targetEnt = crossEnt;
+			}
+			cgi_R_SetColor( xColor );
+		}
+	}
+
 	cgi_R_DrawStretchPic( x + cg.refdef.x + 0.5 * (cg.refdef.width - w),
 		y + cg.refdef.y + 0.5 * (cg.refdef.height - h),
 		w, h, 0, 0, 1, 1, hShader );
+	cgi_R_SetColor( NULL );
+
+	float cx = x + cg.refdef.x + 0.5f * cg.refdef.width;
+	float cy = y + cg.refdef.y + 0.5f * cg.refdef.height;
+
+	// Compact LCARS target health bar under crosshair for hostile NPCs
+	if ( hasHostileTarget && targetEnt && targetEnt->client ) {
+		float maxHp = (float)( targetEnt->max_health > 0 ? targetEnt->max_health : 100 );
+		float frac = (float)targetEnt->health / maxHp;
+		if ( frac < 0.0f ) frac = 0.0f;
+		if ( frac > 1.0f ) frac = 1.0f;
+		float bw = 56.0f * cgs.screenYScale;
+		float bh = 4.0f * cgs.screenYScale;
+		float bx = cx - bw * 0.5f;
+		float by = cy + 22.0f * cgs.screenYScale;
+		vec4_t bgCol = { 0.05f, 0.05f, 0.08f, 0.65f };
+		vec4_t fgCol = { 1.0f, 0.35f + 0.35f * frac, 0.14f, 0.92f };
+		cgi_R_SetColor( bgCol );
+		cgi_R_DrawStretchPic( bx - 1.0f, by - 1.0f, bw + 2.0f, bh + 2.0f, 0, 0, 1, 1, cgs.media.whiteShader );
+		cgi_R_SetColor( fgCol );
+		cgi_R_DrawStretchPic( bx, by, bw * frac, bh, 0, 0, 1, 1, cgs.media.whiteShader );
+		cgi_R_SetColor( NULL );
+	}
+
+	// Directional damage indicator ticks (3-segment LCARS arc around crosshair)
+	if ( cg_modernWeapons.integer ) {
+		float radius = 44.0f * cgs.screenYScale;
+		float segW = 3.0f * cgs.screenYScale;
+		float segL = 10.0f * cgs.screenYScale;
+		for ( int i = 0; i < 4; i++ ) {
+			int dt = cg.time - s_dmgInd[i].time;
+			if ( s_dmgInd[i].time <= 0 || dt < 0 || dt >= 800 ) {
+				continue;
+			}
+			float alpha = ( 1.0f - (float)dt / 800.0f ) * 0.90f;
+			vec3_t toSrc;
+			VectorSubtract( s_dmgInd[i].origin, cg.refdef.vieworg, toSrc );
+			float dotFwd = DotProduct( toSrc, cg.refdef.viewaxis[0] );
+			float dotLeft = DotProduct( toSrc, cg.refdef.viewaxis[1] );
+			float sx = -dotLeft;
+			float sy = -dotFwd;
+			float len = sqrtf( sx * sx + sy * sy );
+			if ( len < 1e-3f ) {
+				sx = 0.0f; sy = 1.0f;
+			} else {
+				sx /= len; sy /= len;
+			}
+			vec4_t dCol;
+			if ( s_dmgInd[i].shieldHit ) {
+				dCol[0] = 0.25f; dCol[1] = 0.80f; dCol[2] = 1.0f; dCol[3] = alpha;
+			} else {
+				dCol[0] = 1.0f; dCol[1] = 0.20f; dCol[2] = 0.15f; dCol[3] = alpha;
+			}
+			cgi_R_SetColor( dCol );
+			float angle = atan2f( sy, sx );
+			for ( int s = -1; s <= 1; s++ ) {
+				float a = angle + s * 0.18f;
+				float px = cx + cosf( a ) * radius - segW * 0.5f;
+				float py = cy + sinf( a ) * radius - segL * 0.5f;
+				cgi_R_DrawStretchPic( px, py, segW, segL, 0, 0, 1, 1, cgs.media.whiteShader );
+			}
+			cgi_R_SetColor( NULL );
+		}
+	}
+
+	// Subtle LCARS-style hit-marker & kill-confirm brackets
+	extern int s_hitMarkerTime;
+	extern qboolean s_hitMarkerKill;
+	if ( cg_modernWeapons.integer && cg.time >= s_hitMarkerTime && ( cg.time - s_hitMarkerTime ) < 220 ) {
+		float age = (float)( cg.time - s_hitMarkerTime ) / 220.0f;
+		float alpha = 1.0f - age;
+		vec4_t hmColor;
+		if ( s_hitMarkerKill ) {
+			hmColor[0] = 1.0f; hmColor[1] = 0.22f; hmColor[2] = 0.12f; hmColor[3] = alpha;
+		} else {
+			hmColor[0] = 1.0f; hmColor[1] = 0.78f; hmColor[2] = 0.25f; hmColor[3] = alpha;
+		}
+		float gap = ( s_hitMarkerKill ? 8.0f : 6.0f ) * cgs.screenYScale + age * 4.0f * cgs.screenYScale;
+		float len = ( s_hitMarkerKill ? 8.0f : 6.0f ) * cgs.screenYScale;
+		float thick = 2.0f * cgs.screenYScale;
+
+		cgi_R_SetColor( hmColor );
+		cgi_R_DrawStretchPic( cx - gap - len, cy - thick * 0.5f, len, thick, 0, 0, 1, 1, cgs.media.whiteShader );
+		cgi_R_DrawStretchPic( cx + gap,       cy - thick * 0.5f, len, thick, 0, 0, 1, 1, cgs.media.whiteShader );
+		cgi_R_DrawStretchPic( cx - thick * 0.5f, cy - gap - len, thick, len, 0, 0, 1, 1, cgs.media.whiteShader );
+		cgi_R_DrawStretchPic( cx - thick * 0.5f, cy + gap,       thick, len, 0, 0, 1, 1, cgs.media.whiteShader );
+		cgi_R_SetColor( NULL );
+	}
+}
+
+void CG_NotePlayerDamaged( const vec3_t attackerPos, qboolean shieldHit ) {
+	if ( !cg.snap ) {
+		return;
+	}
+	int idx = s_dmgIndNext & 3;
+	s_dmgIndNext++;
+	if ( attackerPos ) {
+		VectorCopy( attackerPos, s_dmgInd[idx].origin );
+	} else {
+		VectorCopy( cg.refdef.vieworg, s_dmgInd[idx].origin );
+	}
+	s_dmgInd[idx].time = cg.time;
+	s_dmgInd[idx].shieldHit = shieldHit;
+	if ( shieldHit ) {
+		s_lastShieldHitTime = cg.time;
+	}
+}
+
+static void CG_DrawModernScreenFeedback( void ) {
+	if ( !cg_modernWeapons.integer || !cg.snap ) {
+		return;
+	}
+	int hp = cg.snap->ps.stats[STAT_HEALTH];
+	float sw = (float)cgs.glconfig.vidWidth;
+	float sh = (float)cgs.glconfig.vidHeight;
+
+	if ( hp > 0 && hp <= 25 ) {
+		float pulse = 0.10f + 0.10f * ( 0.5f + 0.5f * sinf( cg.time * 0.009f ) );
+		float e = 22.0f * cgs.screenYScale;
+		vec4_t col = { 0.90f, 0.08f, 0.06f, pulse };
+		cgi_R_SetColor( col );
+		cgi_R_DrawStretchPic( 0, 0, sw, e, 0, 0, 1, 1, cgs.media.whiteShader );
+		cgi_R_DrawStretchPic( 0, sh - e, sw, e, 0, 0, 1, 1, cgs.media.whiteShader );
+		cgi_R_DrawStretchPic( 0, e, e, sh - 2.0f * e, 0, 0, 1, 1, cgs.media.whiteShader );
+		cgi_R_DrawStretchPic( sw - e, e, e, sh - 2.0f * e, 0, 0, 1, 1, cgs.media.whiteShader );
+		cgi_R_SetColor( NULL );
+	}
+
+	int sAge = cg.time - s_lastShieldHitTime;
+	if ( s_lastShieldHitTime > 0 && sAge >= 0 && sAge < 220 ) {
+		float alpha = 0.22f * ( 1.0f - (float)sAge / 220.0f );
+		float e = 16.0f * cgs.screenYScale;
+		vec4_t col = { 0.22f, 0.78f, 1.0f, alpha };
+		cgi_R_SetColor( col );
+		cgi_R_DrawStretchPic( 0, 0, sw, e, 0, 0, 1, 1, cgs.media.whiteShader );
+		cgi_R_DrawStretchPic( 0, sh - e, sw, e, 0, 0, 1, 1, cgs.media.whiteShader );
+		cgi_R_DrawStretchPic( 0, e, e, sh - 2.0f * e, 0, 0, 1, 1, cgs.media.whiteShader );
+		cgi_R_DrawStretchPic( sw - e, e, e, sh - 2.0f * e, 0, 0, 1, 1, cgs.media.whiteShader );
+		cgi_R_SetColor( NULL );
+	}
+}
+
+int s_hitMarkerTime = -1000;
+qboolean s_hitMarkerKill = qfalse;
+static int s_lastHitAudioTime = -1000;
+static sfxHandle_t s_hitTickSnd = 0;
+static sfxHandle_t s_killConfirmSnd = 0;
+
+void CG_NotePlayerHit( qboolean isKill ) {
+	if ( !cg.snap ) {
+		return;
+	}
+	if ( !isKill && s_hitMarkerKill && ( cg.time - s_hitMarkerTime ) < 150 ) {
+		return;
+	}
+	s_hitMarkerTime = cg.time;
+	s_hitMarkerKill = isKill;
+	if ( cg_modernWeapons.integer ) {
+		if ( !s_hitTickSnd ) {
+			s_hitTickSnd = cgi_S_RegisterSound( "sound/interface/button3.wav" );
+		}
+		if ( !s_killConfirmSnd ) {
+			s_killConfirmSnd = cgi_S_RegisterSound( "sound/interface/button4.wav" );
+		}
+		if ( isKill ) {
+			if ( s_killConfirmSnd ) {
+				cgi_S_StartLocalSound( s_killConfirmSnd, CHAN_LOCAL_SOUND );
+			}
+			s_lastHitAudioTime = cg.time;
+		} else if ( cg.time < s_lastHitAudioTime || ( cg.time - s_lastHitAudioTime ) >= 55 ) {
+			if ( s_hitTickSnd ) {
+				cgi_S_StartLocalSound( s_hitTickSnd, CHAN_LOCAL_SOUND );
+			}
+			s_lastHitAudioTime = cg.time;
+		}
+	}
 }
 
 /*
@@ -2543,6 +2748,7 @@ static void CG_Draw2D( void )
 		}
 
 		CG_DrawTeleportEffects();
+		CG_DrawModernScreenFeedback();
 		CG_DrawStats();
 		CG_DrawAmmoWarning();
 		CG_DrawCrosshair();

@@ -424,6 +424,195 @@ int CG_MapTorsoToWeaponFrame( clientInfo_t *ci, int frame, int animNum, int weap
 CG_CalculateWeaponPosition
 ==============
 */
+/*
+==============================================================================
+EF2-style modern weapon feel (toggleable via cg_modernWeapons)
+- Spring-damped viewmodel recoil kickback, muzzle rise, and subtle roll
+- Mouse-turn and strafe inertia sway
+- Subtle camera pitch kick
+- Continuous-beam tactile hum on Phaser / Dreadnought
+- Weapon-colored dynamic muzzle light
+==============================================================================
+*/
+typedef struct {
+	float	recoilBack;
+	float	recoilBackVel;
+	float	recoilPitch;
+	float	recoilPitchVel;
+	float	recoilRoll;
+	float	recoilRollVel;
+	float	camKickPitch;
+	float	camKickVel;
+	float	swayYaw;
+	float	swayPitch;
+	float	swayRoll;
+	vec3_t	lastViewAngles;
+	int		lastUpdateTime;
+} weaponFeelState_t;
+
+static weaponFeelState_t s_weapFeel;
+
+static void CG_SpringStep( float *pos, float *vel, float stiffness, float damping, float dt ) {
+	float accel = -stiffness * ( *pos ) - damping * ( *vel );
+	*vel += accel * dt;
+	*pos += ( *vel ) * dt;
+}
+
+static void CG_AddWeaponRecoilImpulse( int weapon, qboolean alt_fire ) {
+	float back = 1.0f;
+	float pitch = 1.2f;
+	float roll = 0.0f;
+	float cam = 0.30f;
+
+	switch ( weapon ) {
+	case WP_PHASER:
+		back = alt_fire ? 0.55f : 0.35f;
+		pitch = alt_fire ? 0.60f : 0.35f;
+		cam = alt_fire ? 0.20f : 0.12f;
+		break;
+	case WP_COMPRESSION_RIFLE:
+		back = alt_fire ? 3.2f : 1.4f;
+		pitch = alt_fire ? 4.2f : 1.8f;
+		roll = alt_fire ? ( ( rand() & 1 ) ? 1.1f : -1.1f ) : ( ( rand() & 1 ) ? 0.35f : -0.35f );
+		cam = alt_fire ? 1.25f : 0.45f;
+		break;
+	case WP_IMOD:
+		back = alt_fire ? 3.8f : 2.6f;
+		pitch = alt_fire ? 5.0f : 3.6f;
+		roll = ( rand() & 1 ) ? 0.9f : -0.9f;
+		cam = alt_fire ? 1.50f : 1.00f;
+		break;
+	case WP_SCAVENGER_RIFLE:
+	case WP_PROTON_GUN:
+		back = alt_fire ? 3.0f : 1.0f;
+		pitch = alt_fire ? 4.0f : 1.3f;
+		roll = ( rand() & 1 ) ? 0.4f : -0.4f;
+		cam = alt_fire ? 1.20f : 0.32f;
+		break;
+	case WP_STASIS:
+		back = alt_fire ? 2.8f : 2.0f;
+		pitch = alt_fire ? 3.4f : 2.5f;
+		cam = alt_fire ? 1.00f : 0.75f;
+		break;
+	case WP_GRENADE_LAUNCHER:
+		back = 3.4f;
+		pitch = 4.8f;
+		roll = ( rand() & 1 ) ? 1.2f : -1.2f;
+		cam = 1.40f;
+		break;
+	case WP_TETRION_DISRUPTOR:
+		back = alt_fire ? 1.2f : 0.8f;
+		pitch = alt_fire ? 1.5f : 1.0f;
+		roll = ( rand() & 1 ) ? 0.8f : -0.8f;
+		cam = alt_fire ? 0.40f : 0.25f;
+		break;
+	case WP_QUANTUM_BURST:
+		back = 4.4f;
+		pitch = 6.0f;
+		roll = ( rand() & 1 ) ? 1.4f : -1.4f;
+		cam = 1.80f;
+		break;
+	case WP_DREADNOUGHT:
+		back = alt_fire ? 3.2f : 0.5f;
+		pitch = alt_fire ? 4.2f : 0.5f;
+		cam = alt_fire ? 1.25f : 0.15f;
+		break;
+	default:
+		break;
+	}
+
+	s_weapFeel.recoilBack += back;
+	s_weapFeel.recoilPitch += pitch;
+	s_weapFeel.recoilRoll += roll;
+	s_weapFeel.camKickPitch += cam;
+
+	if ( s_weapFeel.recoilBack > 6.0f ) s_weapFeel.recoilBack = 6.0f;
+	if ( s_weapFeel.recoilPitch > 9.0f ) s_weapFeel.recoilPitch = 9.0f;
+	if ( s_weapFeel.recoilRoll > 4.0f ) s_weapFeel.recoilRoll = 4.0f;
+	if ( s_weapFeel.recoilRoll < -4.0f ) s_weapFeel.recoilRoll = -4.0f;
+	if ( s_weapFeel.camKickPitch > 3.0f ) s_weapFeel.camKickPitch = 3.0f;
+}
+
+static void CG_UpdateWeaponFeel( void ) {
+	if ( s_weapFeel.lastUpdateTime == cg.time ) {
+		return;
+	}
+	if ( cg.time < s_weapFeel.lastUpdateTime || ( cg.time - s_weapFeel.lastUpdateTime ) > 500 ) {
+		memset( &s_weapFeel, 0, sizeof( s_weapFeel ) );
+		VectorCopy( cg.refdefViewAngles, s_weapFeel.lastViewAngles );
+		s_weapFeel.lastUpdateTime = cg.time;
+		return;
+	}
+
+	float dt = (float)( cg.time - s_weapFeel.lastUpdateTime ) * 0.001f;
+	if ( dt < 0.001f ) dt = 0.001f;
+	if ( dt > 0.05f ) dt = 0.05f;
+	s_weapFeel.lastUpdateTime = cg.time;
+
+	// Critically damped springs for crisp snap-back with no rubbery wobble
+	CG_SpringStep( &s_weapFeel.recoilBack, &s_weapFeel.recoilBackVel, 200.0f, 26.0f, dt );
+	CG_SpringStep( &s_weapFeel.recoilPitch, &s_weapFeel.recoilPitchVel, 190.0f, 24.0f, dt );
+	CG_SpringStep( &s_weapFeel.recoilRoll, &s_weapFeel.recoilRollVel, 180.0f, 22.0f, dt );
+	CG_SpringStep( &s_weapFeel.camKickPitch, &s_weapFeel.camKickVel, 220.0f, 28.0f, dt );
+
+	// Subtle continuous-beam tactile hum for Phaser / Dreadnought primary
+	if ( cg.snap ) {
+		centity_t *pcent = &cg_entities[ cg.snap->ps.clientNum ];
+		if ( ( pcent->currentState.eFlags & EF_FIRING ) &&
+			( cg.snap->ps.weapon == WP_PHASER || cg.snap->ps.weapon == WP_DREADNOUGHT ) ) {
+			float hum = sinf( cg.time * 0.045f ) * 0.06f;
+			s_weapFeel.recoilBack += fabsf( hum ) * dt * 8.0f;
+			s_weapFeel.recoilPitch += hum * dt * 10.0f;
+		}
+	}
+
+	// Frame-rate-independent mouse-turn & lateral strafe inertia sway (EF2-style)
+	float dYaw = AngleSubtract( cg.refdefViewAngles[YAW], s_weapFeel.lastViewAngles[YAW] );
+	float dPitch = AngleSubtract( cg.refdefViewAngles[PITCH], s_weapFeel.lastViewAngles[PITCH] );
+	VectorCopy( cg.refdefViewAngles, s_weapFeel.lastViewAngles );
+
+	float yawVel = dYaw / dt;
+	float pitchVel = dPitch / dt;
+	float targetYaw = -yawVel * 0.018f;
+	float targetPitch = -pitchVel * 0.014f;
+	float sideSpeed = cg.snap ? DotProduct( cg.snap->ps.velocity, cg.refdef.viewaxis[1] ) : 0.0f;
+	float targetRoll = -sideSpeed * 0.014f;
+
+	if ( targetYaw > 5.5f ) targetYaw = 5.5f;
+	if ( targetYaw < -5.5f ) targetYaw = -5.5f;
+	if ( targetPitch > 4.0f ) targetPitch = 4.0f;
+	if ( targetPitch < -4.0f ) targetPitch = -4.0f;
+	if ( targetRoll > 4.5f ) targetRoll = 4.5f;
+	if ( targetRoll < -4.5f ) targetRoll = -4.5f;
+
+	float smooth = 1.0f - expf( -10.0f * dt );
+	s_weapFeel.swayYaw += ( targetYaw - s_weapFeel.swayYaw ) * smooth;
+	s_weapFeel.swayPitch += ( targetPitch - s_weapFeel.swayPitch ) * smooth;
+	s_weapFeel.swayRoll += ( targetRoll - s_weapFeel.swayRoll ) * smooth;
+}
+
+void CG_ApplyWeaponCameraKick( vec3_t viewangles ) {
+	if ( !cg_modernWeapons.integer ) {
+		return;
+	}
+	viewangles[PITCH] -= s_weapFeel.camKickPitch;
+}
+
+static void CG_GetMuzzleLightColor( int weapon, vec3_t color ) {
+	switch ( weapon ) {
+	case WP_PHASER:            VectorSet( color, 1.0f, 0.55f, 0.15f ); break;
+	case WP_COMPRESSION_RIFLE: VectorSet( color, 0.35f, 0.85f, 1.0f ); break;
+	case WP_IMOD:              VectorSet( color, 0.20f, 1.0f, 0.70f ); break;
+	case WP_SCAVENGER_RIFLE:   VectorSet( color, 1.0f, 0.80f, 0.25f ); break;
+	case WP_STASIS:            VectorSet( color, 0.55f, 0.45f, 1.0f ); break;
+	case WP_GRENADE_LAUNCHER:  VectorSet( color, 1.0f, 0.55f, 0.20f ); break;
+	case WP_TETRION_DISRUPTOR: VectorSet( color, 0.35f, 1.0f, 0.45f ); break;
+	case WP_QUANTUM_BURST:     VectorSet( color, 0.45f, 0.85f, 1.0f ); break;
+	case WP_DREADNOUGHT:       VectorSet( color, 0.30f, 0.70f, 1.0f ); break;
+	default:                   VectorSet( color, 1.0f, 0.75f, 0.35f ); break;
+	}
+}
+
 void CG_CalculateWeaponPosition( vec3_t origin, vec3_t angles ) 
 {
 	float	scale;
@@ -470,6 +659,19 @@ void CG_CalculateWeaponPosition( vec3_t origin, vec3_t angles )
 	angles[ROLL] += scale * fracsin * 0.01;
 	angles[YAW] += scale * fracsin * 0.01;
 	angles[PITCH] += (scale * 0.5f ) * fracsin * 0.01;
+
+	// EF2-style recoil kickback, muzzle rise, inertia sway, and gentle figure-8 breathing
+	if ( cg_modernWeapons.integer ) {
+		CG_UpdateWeaponFeel();
+		float breathX = sinf( cg.time * 0.0018f );
+		float breathY = sinf( cg.time * 0.0036f );
+		angles[PITCH] -= s_weapFeel.recoilPitch + s_weapFeel.swayPitch - breathY * 0.30f;
+		angles[YAW]   += s_weapFeel.swayYaw + breathX * 0.35f;
+		angles[ROLL]  += s_weapFeel.recoilRoll + s_weapFeel.swayRoll;
+		VectorMA( origin, -s_weapFeel.recoilBack, cg.refdef.viewaxis[0], origin );
+		VectorMA( origin, s_weapFeel.swayYaw * 0.18f + s_weapFeel.swayRoll * 0.12f + breathX * 0.18f, cg.refdef.viewaxis[1], origin );
+		VectorMA( origin, s_weapFeel.recoilBack * 0.12f - s_weapFeel.swayPitch * 0.14f + breathY * 0.12f, cg.refdef.viewaxis[2], origin );
+	}
 }
 
 /*
@@ -687,6 +889,28 @@ void CG_AddViewWeapon( playerState_t *ps ) {
 	else
 	{
 		CG_PositionRotatedEntityOnTag( &flash, &gun, weapon->weaponModel, "tag_flash", NULL);
+	}
+
+	// Emit a smooth-fading weapon-colored dynamic light for our Vulkan per-pixel lighting + ACES bloom
+	if ( cg_modernWeapons.integer ) {
+		int flashAge = cg.time - cg_entities[ cg.snap->ps.clientNum ].muzzleFlashTime;
+		qboolean continuous = ( ( ps->weapon == WP_PHASER || ps->weapon == WP_DREADNOUGHT ) &&
+								( cent->currentState.eFlags & EF_FIRING ) );
+		int maxAge = MUZZLE_FLASH_TIME + 40;
+		if ( continuous || ( flashAge >= 0 && flashAge <= maxAge ) ) {
+			float fade = continuous ? 0.85f : ( 1.0f - (float)flashAge / (float)maxAge );
+			vec3_t dcolor;
+			CG_GetMuzzleLightColor( ps->weapon, dcolor );
+			cgi_R_AddLightToScene( flash.origin, 140.0f + 90.0f * fade, dcolor[0] * fade, dcolor[1] * fade, dcolor[2] * fade );
+		}
+
+		// Soft pulsing real-time scanning light for the Tricorder in dark corridors
+		if ( ps->weapon == WP_TRICORDER ) {
+			float pulse = 0.85f + 0.15f * sinf( cg.time * 0.008f );
+			qboolean scanning = ( cent->currentState.eFlags & EF_FIRING ) ? qtrue : qfalse;
+			float radius = ( scanning ? 240.0f : 165.0f ) * pulse;
+			cgi_R_AddLightToScene( flash.origin, radius, 0.30f * pulse, 0.75f * pulse, 1.0f * pulse );
+		}
 	}
 
 	if (cent->gent && cent->gent->client)
@@ -1112,6 +1336,10 @@ void CG_FireWeapon( centity_t *cent, qboolean alt_fire )
 	// mark the entity as muzzle flashing, so when it is added it will
 	// append the flash to the weapon model
 	cent->muzzleFlashTime = cg.time;
+
+	if ( cg_modernWeapons.integer && cg.snap && ent->number == cg.snap->ps.clientNum ) {
+		CG_AddWeaponRecoilImpulse( ent->weapon, alt_fire );
+	}
 
 	// lightning type guns only does this this on initial press
 	if ( ent->weapon == WP_PHASER || ( ent->weapon == WP_DREADNOUGHT && !alt_fire )

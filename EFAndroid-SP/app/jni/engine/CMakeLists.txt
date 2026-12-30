@@ -327,7 +327,7 @@ endif()
 
 target_include_directories(efsp PRIVATE
   ${EF_COMPAT_DIR}               # android/log.h shim
-  ${EF} ${EF}/zlib ${EF}/jpeg-8c ${EF}/AL
+  ${EF} ${EF}/zlib ${EF}/jpeg-8c $<$<COMPILE_LANGUAGE:C>:${EF}/AL>
   ${EF}/libmad-0.15.1b ${EF}/libmad-0.15.1b/include
   ${SP})
 

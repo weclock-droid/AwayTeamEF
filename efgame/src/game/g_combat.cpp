@@ -558,6 +558,32 @@ void player_die( gentity_t *self, gentity_t *inflictor, gentity_t *attacker, int
 
 	self->takedamage = qfalse;	// no gibbing
 
+	// Toggleable species-accurate overkill/death burst
+	if ( self->client && !( self->s.eFlags & EF_NODRAW ) )
+	{
+		vec3_t deathPos, deathDir;
+		VectorCopy( self->currentOrigin, deathPos );
+		deathPos[2] += 20.0f;
+		if ( inflictor )
+		{
+			VectorSubtract( self->currentOrigin, inflictor->currentOrigin, deathDir );
+		}
+		else if ( attacker )
+		{
+			VectorSubtract( self->currentOrigin, attacker->currentOrigin, deathDir );
+		}
+		else
+		{
+			VectorSet( deathDir, 0.0f, 0.0f, 1.0f );
+		}
+		CG_GoreImpact( deathPos, deathDir, self->client->playerTeam, damage, qtrue );
+		if ( attacker && attacker->client && attacker->client->playerTeam == TEAM_PLAYER &&
+			self != attacker && self->client->playerTeam != TEAM_STARFLEET && self->client->playerTeam != TEAM_PLAYER )
+		{
+			CG_NotePlayerHit( qtrue );
+		}
+	}
+
 	// Sigh...borg shouldn't drop their weapon attachments when they die..
 	if ( self->client->playerTeam != TEAM_BORG )
 	{
@@ -1535,6 +1561,49 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker, vec3_
 			VectorCopy ( targ->currentOrigin, client->damage_from );
 			client->damage_fromWorld = qtrue;
 		}
+	}
+
+	// Toggleable species-accurate blood spray & splatter decals on hit
+	if ( take > 0 && targ->client && !( targ->s.eFlags & EF_NODRAW ) )
+	{
+		vec3_t hitPos, hitDir;
+		if ( point )
+		{
+			VectorCopy( point, hitPos );
+		}
+		else
+		{
+			VectorCopy( targ->currentOrigin, hitPos );
+			hitPos[2] += 16.0f;
+		}
+		if ( dir )
+		{
+			VectorCopy( newDir, hitDir );
+		}
+		else
+		{
+			VectorSet( hitDir, 0.0f, 0.0f, 1.0f );
+		}
+		CG_GoreImpact( hitPos, hitDir, targ->client->playerTeam, take, qfalse );
+		if ( attacker && attacker->client && attacker->client->playerTeam == TEAM_PLAYER &&
+			targ != attacker && targ->client->playerTeam != TEAM_STARFLEET && targ->client->playerTeam != TEAM_PLAYER )
+		{
+			CG_NotePlayerHit( qfalse );
+		}
+	}
+
+	// Directional damage indicator & shield shimmer feedback for the player
+	if ( targ->s.number == 0 && ( take > 0 || asave > 0 ) ) {
+		extern void CG_NotePlayerDamaged( const vec3_t attackerPos, qboolean shieldHit );
+		const float *srcPos = NULL;
+		if ( attacker && attacker != targ ) {
+			srcPos = attacker->currentOrigin;
+		} else if ( inflictor ) {
+			srcPos = inflictor->currentOrigin;
+		} else {
+			srcPos = point;
+		}
+		CG_NotePlayerDamaged( srcPos, ( asave > 0 && take <= 0 ) ? qtrue : qfalse );
 	}
 
 	// do the damage

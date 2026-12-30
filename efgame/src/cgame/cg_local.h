@@ -46,7 +46,7 @@
 #define	MAX_STEP_CHANGE		32
 
 #define	MAX_VERTS_ON_POLY	10
-#define	MAX_MARK_POLYS		256
+#define	MAX_MARK_POLYS		1024
 
 #define STAT_MINUS			10	// num frame for '-' stats digit
 
@@ -585,6 +585,11 @@ extern	vmCvar_t		cg_gun_x;
 extern	vmCvar_t		cg_gun_y;
 extern	vmCvar_t		cg_gun_z;
 extern	vmCvar_t		cg_drawGun;
+extern	vmCvar_t		cg_modernWeapons;
+extern	vmCvar_t		cg_gore;
+void	CG_ApplyWeaponCameraKick( vec3_t viewangles );
+void	CG_GoreImpact( const vec3_t origin, const vec3_t dir, int team, int damage, qboolean isKill );
+void	CG_NotePlayerHit( qboolean isKill );
 extern	vmCvar_t		cg_viewsize;
 extern	vmCvar_t		cg_forceAspect;
 extern	vmCvar_t		cg_autoswitch;

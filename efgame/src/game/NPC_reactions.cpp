@@ -277,6 +277,32 @@ void NPC_Pain( gentity_t *self, gentity_t *other, int damage )
 
 	COOP_NoteAttacker( self, other );
 
+	// Smart AI: alert nearby same-team allies in the same room when a squadmate takes player fire
+	if ( g_smartAI && g_smartAI->integer &&
+		self->client && self->client->playerTeam != TEAM_FREE && self->client->playerTeam != TEAM_STARFLEET && self->client->playerTeam != TEAM_PLAYER &&
+		other->client && other->client->playerTeam == TEAM_PLAYER &&
+		TIMER_Done( self, "smartAlertCD" ) )
+	{
+		TIMER_Set( self, "smartAlertCD", 2000 );
+		for ( int i = 0; i < globals.num_entities; i++ )
+		{
+			gentity_t *ally = &g_entities[i];
+			if ( !ally->inuse || ally == self || ally->health <= 0 || !ally->client || !ally->NPC )
+				continue;
+			if ( ally->client->playerTeam != self->client->playerTeam )
+				continue;
+			if ( ally->enemy != NULL )
+				continue;
+			if ( ally->NPC->behaviorState == BS_SLEEP || ally->NPC->behaviorState == BS_WAIT )
+				continue;
+			if ( DistanceSquared( self->currentOrigin, ally->currentOrigin ) > ( 384.0f * 384.0f ) )
+				continue;
+			if ( !gi.inPVS( self->currentOrigin, ally->currentOrigin ) )
+				continue;
+			G_SetEnemy( ally, other );
+		}
+	}
+
 	//MCG: Ignore damage from your own team for now
 	if ( other->client )
 	{

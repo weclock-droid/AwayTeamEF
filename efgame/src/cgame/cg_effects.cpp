@@ -581,3 +581,161 @@ void CG_EnergyGibs( int owner, vec3_t origin )
 		}
 	}
 }
+
+/*
+==================
+CG_GoreImpact
+
+Toggleable species-accurate blood/ichor sprays, Borg/bot sparks,
+persistent wall & floor splatter decals, and heavy/overkill death bursts.
+Controlled by cg_gore: 0 = vanilla T-rated, 1 = standard, 2 = heavy/overkill.
+==================
+*/
+static qhandle_t s_goreSplat[2];
+static qhandle_t s_goreDrop;
+static int s_goreInitTime = -1;
+
+static void CG_EnsureGoreMedia( void ) {
+	if ( s_goreInitTime >= 0 && cg.time >= s_goreInitTime ) {
+		return;
+	}
+	s_goreSplat[0] = cgi_R_RegisterShader( "gfx/gore/splat1" );
+	s_goreSplat[1] = cgi_R_RegisterShader( "gfx/gore/splat2" );
+	s_goreDrop = cgi_R_RegisterShader( "gfx/gore/drop" );
+	if ( !s_goreDrop ) {
+		s_goreDrop = cgs.media.whiteShader;
+	}
+	s_goreInitTime = cg.time;
+}
+
+void CG_GoreImpact( const vec3_t origin, const vec3_t dir, int team, int damage, qboolean isKill ) {
+	if ( !cg_gore.integer || !cg.snap ) {
+		return;
+	}
+
+	CG_EnsureGoreMedia();
+
+	int level = cg_gore.integer >= 2 ? 2 : 1;
+	qboolean isRobotic = qfalse;
+	qboolean isBorg = qfalse;
+	vec3_t startRGB, endRGB;
+
+	switch ( team ) {
+	case TEAM_KLINGON:
+		VectorSet( startRGB, 0.78f, 0.14f, 0.42f );
+		VectorSet( endRGB,   0.45f, 0.06f, 0.24f );
+		break;
+	case TEAM_BORG:
+		isBorg = qtrue;
+		VectorSet( startRGB, 0.08f, 0.16f, 0.10f );
+		VectorSet( endRGB,   0.03f, 0.06f, 0.04f );
+		break;
+	case TEAM_8472:
+	case TEAM_PARASITE:
+		VectorSet( startRGB, 0.35f, 0.85f, 0.12f );
+		VectorSet( endRGB,   0.15f, 0.45f, 0.05f );
+		break;
+	case TEAM_BOTS:
+	case TEAM_FORGE:
+	case TEAM_STASIS:
+		isRobotic = qtrue;
+		VectorSet( startRGB, 1.0f, 0.72f, 0.25f );
+		VectorSet( endRGB,   0.60f, 0.20f, 0.05f );
+		break;
+	default:
+		VectorSet( startRGB, 0.62f, 0.03f, 0.03f );
+		VectorSet( endRGB,   0.32f, 0.01f, 0.01f );
+		break;
+	}
+
+	vec3_t baseDir;
+	VectorCopy( dir, baseDir );
+	if ( VectorNormalize( baseDir ) < 0.01f ) {
+		VectorSet( baseDir, 0.0f, 0.0f, 1.0f );
+	}
+
+	int clampedDmg = damage < 1 ? 1 : ( damage > 120 ? 120 : damage );
+	int count = 6 + ( clampedDmg / 10 );
+	if ( isKill ) {
+		count += ( clampedDmg >= 40 ) ? 18 : 12;
+	}
+	if ( level >= 2 ) {
+		count = (int)( count * 1.6f );
+	}
+	if ( count > 44 ) {
+		count = 44;
+	}
+
+	// Directional liquid droplet spray (or sparks for bots)
+	for ( int i = 0; i < count; i++ ) {
+		vec3_t pOrg, vel, accel;
+		VectorCopy( origin, pOrg );
+		pOrg[0] += crandom() * 5.0f;
+		pOrg[1] += crandom() * 5.0f;
+		pOrg[2] += crandom() * 6.0f;
+
+		float speed = ( isKill ? 110.0f : 70.0f ) + random() * ( isKill ? 210.0f : 130.0f );
+		VectorScale( baseDir, speed, vel );
+		vel[0] += crandom() * ( isKill ? 110.0f : 70.0f );
+		vel[1] += crandom() * ( isKill ? 110.0f : 70.0f );
+		vel[2] += ( isKill ? 95.0f : 45.0f ) + random() * 90.0f;
+
+		VectorSet( accel, 0.0f, 0.0f, isRobotic ? -380.0f : -520.0f );
+
+		float scale = isRobotic ? ( 1.6f + random() * 2.2f ) : ( 3.0f + random() * ( isKill ? 7.0f : 4.5f ) );
+		float dscale = isRobotic ? -1.5f : ( 2.5f + random() * 4.0f );
+		float life = isRobotic ? ( 240.0f + random() * 260.0f ) : ( 380.0f + random() * 420.0f );
+
+		FX_AddSprite( pOrg, vel, accel, scale, dscale,
+			0.92f, 0.0f, startRGB, endRGB,
+			random() * 360.0f, isRobotic ? 0.45f : 0.12f,
+			life, s_goreDrop, 0 );
+	}
+
+	// Extra Borg nanoprobe / electrical cyan-green sparks
+	if ( isBorg ) {
+		vec3_t sparkStart = { 0.25f, 0.95f, 0.65f };
+		vec3_t sparkEnd   = { 0.05f, 0.35f, 0.20f };
+		int sparks = isKill ? 12 : 5;
+		if ( level >= 2 ) sparks += 6;
+		for ( int i = 0; i < sparks; i++ ) {
+			vec3_t pOrg, vel, accel;
+			VectorCopy( origin, pOrg );
+			VectorSet( vel, crandom() * 190.0f, crandom() * 190.0f, 50.0f + random() * 150.0f );
+			VectorSet( accel, 0.0f, 0.0f, -420.0f );
+			FX_AddSprite( pOrg, vel, accel, 1.5f + random() * 2.0f, -1.5f,
+				1.0f, 0.0f, sparkStart, sparkEnd,
+				random() * 360.0f, 0.5f, 220.0f + random() * 240.0f,
+				s_goreDrop, 0 );
+		}
+	}
+
+	// Persistent wall & floor splatter decals (skip purely robotic targets)
+	if ( !isRobotic && s_goreSplat[0] ) {
+		vec3_t endPos;
+		trace_t tr;
+
+		// Behind target along hit direction
+		VectorMA( origin, 128.0f, baseDir, endPos );
+		CG_Trace( &tr, origin, NULL, NULL, endPos, -1, MASK_SOLID );
+		if ( tr.fraction < 1.0f && tr.entityNum == ENTITYNUM_WORLD ) {
+			float radius = ( isKill ? 16.0f : 10.0f ) + random() * ( level >= 2 ? 12.0f : 6.0f );
+			qhandle_t sh = s_goreSplat[ ( rand() & 1 ) && s_goreSplat[1] ? 1 : 0 ];
+			CG_ImpactMark( sh, tr.endpos, tr.plane.normal, random() * 360.0f,
+				startRGB[0], startRGB[1], startRGB[2], 0.88f, qtrue, radius, qfalse );
+		}
+
+		// Floor pool on kills or heavy hits
+		if ( isKill || clampedDmg >= 20 ) {
+			VectorCopy( origin, endPos );
+			endPos[2] -= 96.0f;
+			CG_Trace( &tr, origin, NULL, NULL, endPos, -1, MASK_SOLID );
+			if ( tr.fraction < 1.0f && tr.entityNum == ENTITYNUM_WORLD ) {
+				float radius = ( isKill ? 20.0f : 14.0f ) + random() * ( level >= 2 ? 14.0f : 8.0f );
+				qhandle_t sh = s_goreSplat[ ( rand() & 1 ) && s_goreSplat[1] ? 1 : 0 ];
+				CG_ImpactMark( sh, tr.endpos, tr.plane.normal, random() * 360.0f,
+					startRGB[0], startRGB[1], startRGB[2], 0.90f, qtrue, radius, qfalse );
+			}
+		}
+	}
+}

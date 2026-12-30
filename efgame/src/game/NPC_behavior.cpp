@@ -802,6 +802,28 @@ void NPC_BSEvadeAndShoot (void)
 	NPC_BSIdle();
 }
 
+static signed char s_smartStrafeDir[MAX_GENTITIES];
+
+static qboolean SmartAI_IsTacticalHumanoid( gentity_t *ent )
+{
+	if ( !g_smartAI || !g_smartAI->integer || !ent || !ent->client || !ent->NPC || ent->s.number == 0 )
+		return qfalse;
+
+	switch ( ent->client->playerTeam )
+	{
+	case TEAM_STARFLEET:
+	case TEAM_SCAVENGERS:
+	case TEAM_KLINGON:
+	case TEAM_MALON:
+	case TEAM_HIROGEN:
+	case TEAM_IMPERIAL:
+	case TEAM_FORGE:
+		return qtrue;
+	default:
+		return qfalse;
+	}
+}
+
 void NPC_BSRunAndShoot (void)
 {
 	/*if(NPC->playerTeam && NPC->enemyTeam)
@@ -837,8 +859,43 @@ void NPC_BSRunAndShoot (void)
 
 	if ( NPC->enemy )
 	{
+		// Smart AI: tactical humanoids seek cover when wounded
+		if ( SmartAI_IsTacticalHumanoid( NPC ) && !NPCInfo->hidingGoal &&
+			NPC->max_health > 0 && NPC->health < (int)( NPC->max_health * 0.55f ) &&
+			TIMER_Done( NPC, "smartCoverCD" ) )
+		{
+			int cp = NPC_FindCombatPoint( NPC->currentOrigin, NPC->currentOrigin, NPC->enemy->currentOrigin, ( CP_AVOID | CP_AVOID_ENEMY | CP_COVER ) );
+			if ( cp != -1 && NPC_SetCombatPoint( cp ) )
+			{
+				NPCInfo->combatPoint = cp;
+				NPC_SetMoveGoal( NPC, level.combatPoints[cp].origin, 16, qtrue );
+				TIMER_Set( NPC, "smartCoverCD", Q_irand( 6000, 9000 ) );
+				NPC_MoveToGoal();
+				NPC_UpdateAngles( qtrue, qtrue );
+				return;
+			}
+			TIMER_Set( NPC, "smartCoverCD", 3000 );
+		}
+
 		int monitor = NPC->cantHitEnemyCounter;
 		NPC_StandTrackAndShoot( NPCInfo->hidingGoal != NULL );
+
+		// Smart AI: subtle lateral strafing when firing from the open
+		if ( SmartAI_IsTacticalHumanoid( NPC ) && !( ucmd.forwardmove || ucmd.rightmove ) &&
+			ucmd.upmove >= 0 && ( ucmd.buttons & BUTTON_ATTACK ) )
+		{
+			if ( TIMER_Done( NPC, "smartStrafeDur" ) == qfalse )
+			{
+				ucmd.rightmove = s_smartStrafeDir[NPC->s.number] * 64;
+			}
+			else if ( TIMER_Done( NPC, "smartStrafeWait" ) )
+			{
+				s_smartStrafeDir[NPC->s.number] = ( Q_irand( 0, 1 ) == 0 ) ? -1 : 1;
+				TIMER_Set( NPC, "smartStrafeDur", Q_irand( 500, 900 ) );
+				TIMER_Set( NPC, "smartStrafeWait", Q_irand( 2500, 4500 ) );
+				ucmd.rightmove = s_smartStrafeDir[NPC->s.number] * 64;
+			}
+		}
 
 		if ( !(ucmd.buttons & BUTTON_ATTACK) && ucmd.upmove >= 0 && NPC->cantHitEnemyCounter > monitor )
 		{//not crouching and not firing

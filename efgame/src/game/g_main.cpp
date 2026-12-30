@@ -46,6 +46,8 @@ cvar_t	*g_teamKnockback;
 cvar_t	*g_fixFreezeBorg1;
 cvar_t	*g_snapVelocity;
 cvar_t	*g_showPaths;
+cvar_t	*g_smartAI;
+cvar_t	*g_modernWeapons;
 
 qboolean	stop_icarus = qfalse;
 
@@ -171,6 +173,8 @@ void G_InitCvars( void ) {
 	g_fixFreezeBorg1 = gi.cvar( "g_fixFreezeBorg1", "1", CVAR_ARCHIVE );
 	g_snapVelocity = gi.cvar( "g_snapVelocity", "1", CVAR_CHEAT );
 	g_showPaths = gi.cvar( "g_showPaths", "", CVAR_ARCHIVE );
+	g_smartAI = gi.cvar( "g_smartAI", "1", CVAR_ARCHIVE );
+	g_modernWeapons = gi.cvar( "g_modernWeapons", "1", CVAR_ARCHIVE );
 }
 
 /*

@@ -15,13 +15,15 @@ layout(location = 0) out vec4 out_color;
 //layout(constant_id = 3) const float threshold = 0.6;
 layout(constant_id = 4) const float factor = 0.5;
 
-//const vec3 sRGB = { 0.2126, 0.7152, 0.0722 };
-
 void main()
 {
-	vec3 base = texture(texture0, tex_coord).rgb + texture(texture1, tex_coord).rgb + texture(texture2, tex_coord).rgb + texture(texture3, tex_coord).rgb;
+	// Weighted multi-scale pyramid blend: crisp inner glow (LCARS/phasers) + soft outer halo
+	vec3 base = texture( texture0, tex_coord ).rgb * 1.15
+	          + texture( texture1, tex_coord ).rgb * 0.95
+	          + texture( texture2, tex_coord ).rgb * 0.70
+	          + texture( texture3, tex_coord ).rgb * 0.45;
 
-	if ( dot(base,base) == 0.0 )
+	if ( dot( base, base ) <= 1e-6 )
 	{
 		discard;
 	}

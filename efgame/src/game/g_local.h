@@ -181,6 +181,10 @@ extern	cvar_t	*g_teamKnockback;
 extern	cvar_t	*g_fixFreezeBorg1;
 extern	cvar_t	*g_snapVelocity;
 extern	cvar_t	*g_showPaths;
+extern	cvar_t	*g_smartAI;
+extern	cvar_t	*g_modernWeapons;
+extern	void	CG_GoreImpact( const vec3_t origin, const vec3_t dir, int team, int damage, qboolean isKill );
+extern	void	CG_NotePlayerHit( qboolean isKill );
 
 //
 // g_spawn.c

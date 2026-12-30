@@ -806,21 +806,53 @@ static qboolean Scav_CheckLocalState( AIGroupInfo_t	&group )
 	switch ( NPCInfo->localState )
 	{
 	case LSTATE_UNDERFIRE:	//Under attack
-		
-		flee = ( ( group.numGroup ) && ( group.numFront == 0 ) && ( group.numState[SQUAD_POINT] == 0 ) ) ? qtrue : ( Q_irand( 0, 16 ) == 0 );
-
-		if ( flee )
+		if ( g_smartAI && g_smartAI->integer )
 		{
-			//Make sure we're the only one doing this, or else we can have big navigational problems
-			if ( ( group.numGroup > 1 ) && ( group.numState[ SQUAD_TRANSITION ] > 2 ) && ( group.numState[ SQUAD_RETREAT ] > 2 ) )
-				return qfalse;
-
-			//Try and flee
-			if ( Scav_Flee() == qfalse )
+			if ( TIMER_Done( NPC, "smartCoverCD" ) )
 			{
-				//Try to at least find cover
-				if ( Scav_TakeCover() == qfalse )
+				qboolean wounded = ( NPC->max_health > 0 && NPC->health < (int)( NPC->max_health * 0.55f ) );
+				flee = ( ( group.numGroup ) && ( group.numFront == 0 ) && ( group.numState[SQUAD_POINT] == 0 ) )
+					? qtrue
+					: ( wounded ? ( Q_irand( 0, 9 ) < 7 ) : ( Q_irand( 0, 9 ) < 3 ) );
+
+				if ( flee )
+				{
+					//Keep squadmates from all retreating at once so someone provides covering fire
+					if ( ( group.numGroup > 1 ) && ( group.numState[ SQUAD_TRANSITION ] + group.numState[ SQUAD_RETREAT ] >= 2 ) )
+					{
+						NPCInfo->localState = LSTATE_NONE;
+						return qfalse;
+					}
+
+					if ( Scav_Flee() == qfalse )
+					{
+						if ( Scav_TakeCover() == qfalse )
+						{
+							if ( wounded || Scav_TakePosition() == qfalse )
+								return qfalse;
+						}
+					}
+					TIMER_Set( NPC, "smartCoverCD", Q_irand( 3500, 6000 ) );
+				}
+			}
+		}
+		else
+		{
+			flee = ( ( group.numGroup ) && ( group.numFront == 0 ) && ( group.numState[SQUAD_POINT] == 0 ) ) ? qtrue : ( Q_irand( 0, 16 ) == 0 );
+
+			if ( flee )
+			{
+				//Make sure we're the only one doing this, or else we can have big navigational problems
+				if ( ( group.numGroup > 1 ) && ( group.numState[ SQUAD_TRANSITION ] > 2 ) && ( group.numState[ SQUAD_RETREAT ] > 2 ) )
 					return qfalse;
+
+				//Try and flee
+				if ( Scav_Flee() == qfalse )
+				{
+					//Try to at least find cover
+					if ( Scav_TakeCover() == qfalse )
+						return qfalse;
+				}
 			}
 		}
 
@@ -847,7 +879,7 @@ static qboolean Scav_CheckSquadState( AIGroupInfo_t	&group )
 	//If we're at point, fire away
 	if ( NPCInfo->squadState == SQUAD_POINT )
 	{
-		if ( TIMER_Done( NPC, "stuck" ) )
+		if ( TIMER_Done( NPC, ( g_smartAI && g_smartAI->integer ) ? "stick" : "stuck" ) )
 		{
 			NPCInfo->squadState = SQUAD_STAND_AND_SHOOT;
 			return qfalse;
@@ -901,17 +933,42 @@ static void Scav_Hunt( AIGroupInfo_t &group )
 		//See if we should run to a new spot
 		if ( TIMER_Done( NPC, "roamTime" ) )
 		{
-			TIMER_Set( NPC, "roamTime", Q_irand( 4000, 8000 ) );
-
-			if ( ( Q_irand( 0, 5 ) == 0 ) && ( group.numState[ SQUAD_COVER ] <= 1 ) )
+			if ( g_smartAI && g_smartAI->integer )
 			{
-				if ( Scav_TakeCover() )
-					return;
+				qboolean wounded = ( NPC->max_health > 0 && NPC->health < (int)( NPC->max_health * 0.55f ) );
+				TIMER_Set( NPC, "roamTime", Q_irand( 2500, 5500 ) );
+
+				if ( ( wounded || Q_irand( 0, 4 ) < 2 ) && ( group.numState[ SQUAD_COVER ] <= 2 ) )
+				{
+					if ( Scav_TakeCover() )
+					{
+						TIMER_Set( NPC, "attackDelay", Q_irand( 300, 550 ) );
+						return;
+					}
+				}
+				else
+				{
+					if ( Scav_TakePosition() )
+					{
+						TIMER_Set( NPC, "attackDelay", Q_irand( 300, 550 ) );
+						return;
+					}
+				}
 			}
 			else
 			{
-				if ( Scav_TakePosition() )
-					return;
+				TIMER_Set( NPC, "roamTime", Q_irand( 4000, 8000 ) );
+
+				if ( ( Q_irand( 0, 5 ) == 0 ) && ( group.numState[ SQUAD_COVER ] <= 1 ) )
+				{
+					if ( Scav_TakeCover() )
+						return;
+				}
+				else
+				{
+					if ( Scav_TakePosition() )
+						return;
+				}
 			}
 		}
 

@@ -97,6 +97,8 @@ vmCvar_t	cg_footsteps;
 vmCvar_t	cg_addMarks;
 vmCvar_t	cg_viewsize;
 vmCvar_t	cg_drawGun;
+vmCvar_t	cg_modernWeapons;
+vmCvar_t	cg_gore;
 vmCvar_t	cg_gun_frame;
 vmCvar_t	cg_gun_x;
 vmCvar_t	cg_gun_y;
@@ -145,6 +147,8 @@ cvarTable_t		cvarTable[] = {
 	{ &cg_forceAspect, "cg_forceAspect", "0", CVAR_ARCHIVE },   // 1 = pillarbox the 3D view to 4:3 (video menu Aspect Ratio toggle)
 	{ &cg_autoswitch, "cg_autoswitch", "1", CVAR_ARCHIVE },
 	{ &cg_drawGun, "cg_drawGun", "1", CVAR_ARCHIVE },
+	{ &cg_modernWeapons, "cg_modernWeapons", "1", CVAR_ARCHIVE },
+	{ &cg_gore, "cg_gore", "1", CVAR_ARCHIVE },
 	{ &cg_fov, "cg_fov", "80", CVAR_ARCHIVE },
 	{ &cg_viewsize, "cg_viewsize", "100", CVAR_ARCHIVE },
 	{ &cg_stereoSeparation, "cg_stereoSeparation", "0.4", CVAR_ARCHIVE  },

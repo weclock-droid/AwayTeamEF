@@ -853,6 +853,23 @@ static qboolean CG_CalcViewValues( void ) {
 	// shake the camera if necessary
 	CGCam_UpdateShake( cg.refdef.vieworg, cg.refdefViewAngles );
 
+	if ( !cg.renderingThirdPerson && !cg_vrPose.active ) {
+		CG_ApplyWeaponCameraKick( cg.refdefViewAngles );
+		if ( cg_modernWeapons.integer && cg.snap ) {
+			static float s_strafeRoll = 0.0f;
+			static int s_lastStrafeTime = 0;
+			float dt = ( cg.time > s_lastStrafeTime && ( cg.time - s_lastStrafeTime ) < 200 )
+				? (float)( cg.time - s_lastStrafeTime ) * 0.001f : 0.016f;
+			s_lastStrafeTime = cg.time;
+			float sideVel = DotProduct( cg.snap->ps.velocity, cg.refdef.viewaxis[1] );
+			float targetRoll = -sideVel * 0.0042f;
+			if ( targetRoll > 1.1f ) targetRoll = 1.1f;
+			if ( targetRoll < -1.1f ) targetRoll = -1.1f;
+			s_strafeRoll += ( targetRoll - s_strafeRoll ) * ( 1.0f - expf( -10.0f * dt ) );
+			cg.refdefViewAngles[ROLL] += s_strafeRoll;
+		}
+	}
+
 	// Doing this when the camera is directly above will look bad
 	if ( cg_thirdPerson.integer != CG_CAM_ABOVE )
 	{

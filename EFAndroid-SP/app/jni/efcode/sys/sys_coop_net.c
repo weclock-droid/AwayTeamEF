@@ -1653,7 +1653,7 @@ void CoopNet_HostFrameEnd( void )
 	if ( !coopHost.sndbufSet )
 	{
 		int size = 4 * 1024 * 1024;
-		setsockopt( coopHostSock, SOL_SOCKET, SO_SNDBUF, &size, sizeof( size ) );
+		setsockopt( coopHostSock, SOL_SOCKET, SO_SNDBUF, (const char *)&size, sizeof( size ) );
 		coopHost.sndbufSet = 1;
 	}
 	for ( int i = 0; i < count; i++ )
@@ -1874,7 +1874,7 @@ static void CoopGuestStart( const char *address )
 	}
 	{
 		int size = 8 * 1024 * 1024;		// whole-world frames come in a burst of fragments
-		setsockopt( fd, SOL_SOCKET, SO_RCVBUF, &size, sizeof( size ) );
+		setsockopt( fd, SOL_SOCKET, SO_RCVBUF, (const char *)&size, sizeof( size ) );
 	}
 	coopGuest.sock = fd;
 	coopGuest.state = COOP_GUEST_CONNECTING;

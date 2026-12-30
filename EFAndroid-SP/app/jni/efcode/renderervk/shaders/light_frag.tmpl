@@ -82,17 +82,18 @@ void main() {
 	vec3 nL = normalize(LL.xyz); // normalized light vector
 	vec3 nV = normalize(V.xyz);	// normalized view vector
 
-	// light intensity
-	float intensFactor = 1.0 - (dot(LL.xyz, LL.xyz) * lightColorRadius.w);
+	// smooth quadratic windowed falloff
+	float att = clamp( 1.0 - ( dot( LL.xyz, LL.xyz ) * lightColorRadius.w ), 0.0, 1.0 );
 #else
 	vec3 nL = normalize(L.xyz);	// normalized light vector
 	vec3 nV = normalize(V.xyz);	// normalized view vector
 
-	// light intensity
-	float intensFactor = 1.0 - dot(L.xyz, L.xyz) * lightColorRadius.w;
+	// smooth quadratic windowed falloff
+	float att = clamp( 1.0 - dot( L.xyz, L.xyz ) * lightColorRadius.w, 0.0, 1.0 );
 #endif
 
-	if (intensFactor <= 0.0)
+	float intensFactor = att * att;
+	if ( intensFactor <= 0.0 )
 		discard;
 	vec3 intens = lightColorRadius.rgb * intensFactor;
 
@@ -101,24 +102,63 @@ void main() {
 	base.xyz = base.xyz * ( 1.0 - fog.a );
 #endif
 
-	// Lambertian diffuse reflection term (N.L)
-	float diffuse = dot(N, nL);
+	vec3 nN = normalize(N);
+	float luma = dot( base.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
 
-	// specular reflection term (N.H)
-	float specFactor = dot(N, normalize(nL + nV));
+	// Real-time unparametrized surface-gradient bump mapping (Schüler) from texture luminance
+	vec3 pos = -V.xyz;
+	vec3 dpdx = dFdx( pos );
+	vec3 dpdy = dFdy( pos );
+	vec3 r1 = cross( dpdy, nN );
+	vec3 r2 = cross( nN, dpdx );
+	float det = dot( dpdx, r1 );
+	if ( abs( det ) > 1e-6 ) {
+		float dBdx = dFdx( luma );
+		float dBdy = dFdy( luma );
+		vec3 surfGrad = sign( det ) * ( dBdx * r1 + dBdy * r2 );
+		nN = normalize( abs( det ) * nN - 0.55 * surfGrad );
+	}
+
+	float ndl = dot(nN, nL);
+	float ndv = dot(nN, nV);
+	vec3 H = normalize(nL + nV);
+	float ndh = dot(nN, H);
+	float hdv = clamp( dot( H, nV ), 0.0, 1.0 );
+
+	float diffuse;
+	float specNdh;
+	float fresnelNdv;
 
 	if ( abs_light != 0 )
 	{
 		// make sure that light and eye vectors are on the same plane side
-		if ( diffuse * dot(N, nV) <= 0 )
+		if ( ndl * ndv <= 0.0 )
 			discard;
 
-		diffuse = abs( diffuse );
-		specFactor = abs( specFactor );
+		diffuse = max( abs( ndl ), 0.0 );
+		specNdh = max( abs( ndh ), 0.0 );
+		fresnelNdv = max( abs( ndv ), 0.0 );
+	}
+	else
+	{
+		// Subtle wrapped diffuse for softer roll-off on dynamic lights
+		diffuse = clamp( ( ndl + 0.15 ) / 1.15, 0.0, 1.0 );
+		specNdh = max( ndh, 0.0 );
+		fresnelNdv = max( ndv, 0.0 );
 	}
 
-	//float spec = pow(specFactor, 8.0) * 0.25;
-	vec4 spec = vec4(pow(specFactor, 10.0)*0.25) * base * 0.8;
+	// PBR-style GGX (Trowbridge-Reitz) NDF + Schlick Fresnel derived from surface luminance
+	float metallic = clamp( ( luma - 0.25 ) * 0.9, 0.0, 0.65 );
+	float roughness = mix( 0.68, 0.22, clamp( luma * 1.25, 0.0, 1.0 ) );
+	float a = roughness * roughness;
+	float a2 = a * a;
+	float denom = ( specNdh * specNdh * ( a2 - 1.0 ) + 1.0 );
+	float D = a2 / max( 3.14159265 * denom * denom, 1e-4 );
+	vec3 F0 = mix( vec3( 0.04 ), base.rgb, metallic );
+	vec3 F = F0 + ( 1.0 - F0 ) * pow( clamp( 1.0 - hdv, 0.0, 1.0 ), 5.0 );
+	vec3 spec = D * F * ( 0.18 + 0.22 * fresnelNdv );
 
-	out_color = (base * vec4(diffuse) + spec) * vec4(intens, 1.0);
+	vec3 finalRgb = ( base.rgb * diffuse * ( 1.0 - metallic * 0.35 ) + spec * max( diffuse, 0.12 ) ) * intens;
+
+	out_color = vec4( max( finalRgb, vec3( 0.0 ) ), base.a );
 }

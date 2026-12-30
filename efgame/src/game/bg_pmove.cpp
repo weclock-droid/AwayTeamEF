@@ -1888,7 +1888,7 @@ static void PM_BeginWeaponChange( int weapon ) {
 		PM_AddEvent( EV_CHANGE_WEAPON );
 	}
 	pm->ps->weaponstate = WEAPON_DROPPING;
-	pm->ps->weaponTime += 200;
+	pm->ps->weaponTime += ( g_modernWeapons && g_modernWeapons->integer ) ? 110 : 200;
 	PM_SetAnim(pm,SETANIM_TORSO,TORSO_DROPWEAP1,SETANIM_FLAG_NORMAL);
 
 	if ( pm->gent && pm->gent->client )
@@ -1919,7 +1919,7 @@ static void PM_FinishWeaponChange( void ) {
 
 	pm->ps->weapon = weapon;
 	pm->ps->weaponstate = WEAPON_RAISING;
-	pm->ps->weaponTime += 250;
+	pm->ps->weaponTime += ( g_modernWeapons && g_modernWeapons->integer ) ? 130 : 250;
 	PM_SetAnim(pm,SETANIM_TORSO,TORSO_RAISEWEAP1,SETANIM_FLAG_NORMAL);
 }
 
