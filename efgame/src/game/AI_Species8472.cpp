@@ -151,6 +151,8 @@ Species_Strike
 #define	STRIKE_DIST		64
 #define STRIKE_DAMAGE	7
 
+extern cvar_t *g_smartAI;
+
 void Species_Strike( gentity_t *target )
 {
 	if ( NPC->client->fireDelay == 0 || NPC->client->fireDelay >= 200 )
@@ -269,6 +271,23 @@ void NPC_BSSpecies_Attack( void )
 		}
 	}
 
-	//Otherwise charge in and attack
+	//Otherwise charge in and attack (Smart AI: aggressive lateral flanking while closing in)
 	Species_Hunt();
+
+	if ( g_smartAI && g_smartAI->integer && NPC->enemy )
+	{
+		float dSq = DistanceSquared( NPC->currentOrigin, NPC->enemy->currentOrigin );
+		if ( dSq > ( 120.0f * 120.0f ) && dSq < ( 450.0f * 450.0f ) )
+		{
+			vec3_t right, testPos;
+			trace_t tr;
+			int side = ( ( level.time / 950 + NPC->s.number ) & 1 ) ? 1 : -1;
+			AngleVectors( NPC->currentAngles, NULL, right, NULL );
+			VectorMA( NPC->currentOrigin, side * 48.0f, right, testPos );
+			if ( NAV_CheckAhead( NPC, testPos, tr, NPC->clipmask ) )
+			{
+				ucmd.rightmove = side * 120;
+			}
+		}
+	}
 }

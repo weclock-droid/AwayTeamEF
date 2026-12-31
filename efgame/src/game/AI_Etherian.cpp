@@ -8,6 +8,7 @@
 
 extern void FX_StasisCharge( vec3_t origin, vec3_t dir, float perc_done );
 extern void PM_SetLegsAnimTimer( gentity_t *ent, int *legsAnimTimer, int time );
+extern cvar_t *g_smartAI;
 
 static void Etherian_Melee( void );
 
@@ -215,6 +216,54 @@ static qboolean Etherian_AttemptFire( void )
 
 /*
 -------------------------
+Etherian_HasSolidGround
+-------------------------
+*/
+
+static qboolean Etherian_HasSolidGround( const vec3_t pos )
+{
+	vec3_t down;
+	trace_t tr;
+
+	VectorCopy( pos, down );
+	down[2] -= 48.0f;
+	gi.trace( &tr, pos, NULL, NULL, down, NPC->s.number, MASK_SOLID );
+	return ( tr.fraction < 1.0f && !tr.startsolid ) ? qtrue : qfalse;
+}
+
+/*
+-------------------------
+Etherian_SeekCover
+-------------------------
+*/
+
+static qboolean Etherian_SeekCover( void )
+{
+	if ( !NPC->enemy )
+		return qfalse;
+
+	int cp = NPC_FindCombatPoint( NPC->currentOrigin, NPC->currentOrigin, NPC->enemy->currentOrigin, ( CP_COVER | CP_AVOID_ENEMY ) );
+	if ( cp == -1 )
+		return qfalse;
+
+	// Reject cover points on upper walkways/ceilings so Etherians never float/climb organic walls
+	if ( fabs( level.combatPoints[cp].origin[2] - NPC->currentOrigin[2] ) > 48.0f )
+		return qfalse;
+
+	if ( !NPC_SetCombatPoint( cp ) )
+		return qfalse;
+
+	NPCInfo->combatPoint = cp;
+	NPCInfo->squadState = SQUAD_RETREAT;
+	NPC_SetMoveGoal( NPC, level.combatPoints[cp].origin, 16, qtrue );
+	TIMER_Set( NPC, "moveTimeout", 2200 );
+	TIMER_Set( NPC, "smartCover", Q_irand( 3500, 5500 ) );
+	TIMER_Set( NPC, "strafe", Q_irand( 1200, 2000 ) );
+	return qtrue;
+}
+
+/*
+-------------------------
 Etherian_Strafe
 -------------------------
 */
@@ -222,46 +271,41 @@ Etherian_Strafe
 void Etherian_Strafe( void )
 {
 	vec3_t	testpos, forward, right;
-	int		dist = 64;
+	int		dist = ( g_smartAI && g_smartAI->integer ) ? Q_irand( 80, 128 ) : 64;
 	trace_t	trace;
 
-	//Test left for clear movement and LOS
+	//Test left/right for clear movement AND solid ground underneath
 	AngleVectors( NPC->currentAngles, forward, right, NULL );
 
 	if ( Q_irand( 0, 1 ) )
 		dist *= -1;
 
-	VectorMA( NPC->currentOrigin, dist, right, testpos );
-
-	NPCInfo->squadState = SQUAD_TRANSITION;
-
-	//Check that move
-	if ( NAV_CheckAhead( NPC, testpos, trace, NPC->clipmask ) == qfalse )
+	for ( int attempt = 0; attempt < 2; attempt++ )
 	{
-		if ( trace.fraction > 0.5f )
-		{
-			NPC_SetMoveGoal( NPC, trace.endpos, 8, qtrue );
-			return;
-		}
-		else
-		{
-			VectorMA( right, -dist, right, testpos );
+		int d = ( attempt == 0 ) ? dist : -dist;
+		VectorMA( NPC->currentOrigin, d, right, testpos );
 
-			if ( NAV_CheckAhead( NPC, testpos, trace, NPC->clipmask ) == qfalse )
+		if ( NAV_CheckAhead( NPC, testpos, trace, NPC->clipmask ) )
+		{
+			if ( Etherian_HasSolidGround( testpos ) )
 			{
-				if ( trace.fraction > 0.5f )
-				{
-					NPC_SetMoveGoal( NPC, trace.endpos, 8, qtrue );
-					return;
-				}
+				NPCInfo->squadState = SQUAD_TRANSITION;
+				NPC_SetMoveGoal( NPC, testpos, 8, qtrue );
+				TIMER_Set( NPC, "moveTimeout", 1600 );
+				return;
 			}
-
-			NPC_SetMoveGoal( NPC, testpos, 8, qtrue );
+		}
+		else if ( trace.fraction > 0.5f && Etherian_HasSolidGround( trace.endpos ) )
+		{
+			NPCInfo->squadState = SQUAD_TRANSITION;
+			NPC_SetMoveGoal( NPC, trace.endpos, 8, qtrue );
+			TIMER_Set( NPC, "moveTimeout", 1600 );
 			return;
 		}
 	}
 
-	NPC_SetMoveGoal( NPC, testpos, 8, qtrue );
+	// Neither side had valid solid ground — abort strafe cleanly
+	NPCInfo->goalEntity = NULL;
 }
 
 /*
@@ -275,6 +319,14 @@ qboolean Etherian_CheckMoveState( void )
 	//If we're moving, continue to do so
 	if ( ( NPCInfo->goalEntity != NPC->enemy ) && ( NPCInfo->goalEntity != NULL ) )
 	{
+		// Safety guard: never slide/float indefinitely if off the ground or timed out
+		if ( NPC->client->ps.groundEntityNum == ENTITYNUM_NONE || TIMER_Done( NPC, "moveTimeout" ) )
+		{
+			NPCInfo->squadState = SQUAD_STAND_AND_SHOOT;
+			NPCInfo->goalEntity = NULL;
+			return qfalse;
+		}
+
 		//Did we make it?
 		if ( NAV_HitNavGoal( NPC->currentOrigin, NPC->mins, NPC->maxs, NPCInfo->goalEntity->currentOrigin, 16 ) )
 		{
@@ -329,14 +381,37 @@ static void Etherian_Ranged( void )
 		return;
 	}
 
+	//Smart AI: seek cover when hurt, or strafe laterally between ranged shots
+	if ( g_smartAI && g_smartAI->integer )
+	{
+		if ( NPC->health < (int)( NPC->max_health * 0.65f ) && TIMER_Done( NPC, "smartCover" ) )
+		{
+			if ( Etherian_SeekCover() )
+				return;
+		}
+	}
+
 	//See if we should fire at the player
 	if ( Etherian_AttemptFire() )
 	{
 		ucmd.buttons |= BUTTON_ATTACK;
 		NPC_ApplyWeaponFireDelay();
 
-		NPCInfo->standTime = level.time + 1000;
+		NPCInfo->standTime = level.time + ( ( g_smartAI && g_smartAI->integer ) ? 500 : 1000 );
 		NPCInfo->weaponTime = level.time + Q_irand( 1000, 3000 );
+
+		if ( g_smartAI && g_smartAI->integer && TIMER_Done( NPC, "strafe" ) )
+		{
+			Etherian_Strafe();
+			TIMER_Set( NPC, "strafe", Q_irand( 1200, 2200 ) );
+			return;
+		}
+	}
+	else if ( g_smartAI && g_smartAI->integer && TIMER_Done( NPC, "strafe" ) )
+	{
+		Etherian_Strafe();
+		TIMER_Set( NPC, "strafe", Q_irand( 1200, 2200 ) );
+		return;
 	}
 
 	NPC_FaceEnemy( qtrue );
@@ -449,6 +524,26 @@ void NPC_BSEtherian_Attack( void )
 
 		Etherian_Stand();
 		return;
+	}
+
+	//Smart AI: melee Etherians break LOS/seek cover when hurt and weave laterally at mid-range
+	if ( g_smartAI && g_smartAI->integer )
+	{
+		float dSq = DistanceSquared( NPC->currentOrigin, NPC->enemy->currentOrigin );
+		if ( dSq > ( 128.0f * 128.0f ) && dSq < ( 420.0f * 420.0f ) )
+		{
+			if ( NPC->health < (int)( NPC->max_health * 0.55f ) && TIMER_Done( NPC, "smartCover" ) )
+			{
+				if ( Etherian_SeekCover() )
+					return;
+			}
+			if ( TIMER_Done( NPC, "strafe" ) && Etherian_ClearLOS( NPC, NPC->enemy ) )
+			{
+				Etherian_Strafe();
+				TIMER_Set( NPC, "strafe", Q_irand( 1400, 2400 ) );
+				return;
+			}
+		}
 	}
 
 	//Otherwise charge in and attack

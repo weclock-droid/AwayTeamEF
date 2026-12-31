@@ -4,6 +4,8 @@
 #include "anims.h"
 #include "g_nav.h"
 
+extern cvar_t *g_smartAI;
+
 /*
 -------------------------
 NPC_BSHarvester_Idle
@@ -150,6 +152,25 @@ void NPC_BSHarvester_Attack( void )
 		NPCInfo->goalEntity = NPC->enemy;
 		NPCInfo->goalRadius = 12;
 		NPC_MoveToGoal();
+
+		// Smart AI: lateral evasive weave while closing in at mid-range (140..450 units)
+		if ( g_smartAI && g_smartAI->integer )
+		{
+			float dSq = DistanceHorizontalSquared( NPC->currentOrigin, NPC->enemy->currentOrigin );
+			if ( dSq > ( 140.0f * 140.0f ) && dSq < ( 450.0f * 450.0f ) )
+			{
+				vec3_t right, testPos;
+				trace_t tr;
+				int side = ( ( level.time / 1100 + NPC->s.number ) & 1 ) ? 1 : -1;
+				AngleVectors( NPC->currentAngles, NULL, right, NULL );
+				VectorMA( NPC->currentOrigin, side * 48.0f, right, testPos );
+				if ( NAV_CheckAhead( NPC, testPos, tr, NPC->clipmask ) )
+				{
+					ucmd.rightmove = side * 110;
+				}
+			}
+		}
+
 		NPC_UpdateAngles( qtrue, qtrue );
 
 		// Add a small delay time so I don't attack immediately out of a run

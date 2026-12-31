@@ -465,20 +465,37 @@ qboolean NPC_UpdateAngles ( qboolean doPitch, qboolean doYaw )
 
 }
 
+extern cvar_t *g_smartAI;
+
 void NPC_AimWiggle( vec3_t enemy_org )
 {
 	//shoot for somewhere between the head and torso
 	//NOTE: yes, I know this looks weird, but it works
+	qboolean smart = ( g_smartAI && g_smartAI->integer ) ? qtrue : qfalse;
+	float xyScale = smart ? 0.22f : 0.3f;
+
 	if ( NPCInfo->aimErrorDebounceTime < level.time )
 	{
-		NPCInfo->aimOfs[0] = 0.3*Q_flrand(NPC->enemy->mins[0], NPC->enemy->maxs[0]);
-		NPCInfo->aimOfs[1] = 0.3*Q_flrand(NPC->enemy->mins[1], NPC->enemy->maxs[1]);
+		NPCInfo->aimOfs[0] = xyScale * Q_flrand(NPC->enemy->mins[0], NPC->enemy->maxs[0]);
+		NPCInfo->aimOfs[1] = xyScale * Q_flrand(NPC->enemy->mins[1], NPC->enemy->maxs[1]);
 		if ( NPC->enemy->maxs[2] > 0 )
 		{
 			NPCInfo->aimOfs[2] = NPC->enemy->maxs[2]*Q_flrand(0.0f, -1.0f);
 		}
 	}
 	VectorAdd( enemy_org, NPCInfo->aimOfs, enemy_org );
+
+	// Smart AI: partial horizontal predictive leading (~60%, capped at 0.45s)
+	// Punishes lazy straight-line strafing while active direction-changes & cover still dodge cleanly.
+	if ( smart && NPC->enemy && NPC->enemy->client )
+	{
+		float dist = Distance( NPC->currentOrigin, enemy_org );
+		float leadTime = ( dist / 1150.0f ) * 0.60f;
+		if ( leadTime > 0.45f )
+			leadTime = 0.45f;
+		enemy_org[0] += NPC->enemy->client->ps.velocity[0] * leadTime;
+		enemy_org[1] += NPC->enemy->client->ps.velocity[1] * leadTime;
+	}
 }
 
 /*

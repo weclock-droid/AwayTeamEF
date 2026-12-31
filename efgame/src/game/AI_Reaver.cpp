@@ -4,6 +4,8 @@
 #include "anims.h"
 #include "g_nav.h"
 
+extern cvar_t *g_smartAI;
+
 void Reaver_Hunt( void );
 void Reaver_Strike( gentity_t *target );
 void Reaver_Attack( void );
@@ -257,7 +259,8 @@ void Reaver_Ranged( float dist )
 	//See if we should leap at the player
 	if ( dist > MIN_JUMP_DIST_SQR )
 	{
-		if ( ( Q_irand( 0, 50 ) > 48 ) && ( NPCInfo->jumpTime < level.time ) )
+		int jumpThreshold = ( g_smartAI && g_smartAI->integer ) ? 42 : 48;
+		if ( ( Q_irand( 0, 50 ) > jumpThreshold ) && ( NPCInfo->jumpTime < level.time ) )
 		{
 			if ( Reaver_JumpOK() )
 			{
@@ -268,6 +271,24 @@ void Reaver_Ranged( float dist )
 	}
 
 	Reaver_Hunt();
+
+	// Smart AI: lateral strafe & brief backstep when hurt during ranged combat
+	if ( g_smartAI && g_smartAI->integer )
+	{
+		vec3_t right, testPos;
+		trace_t tr;
+		int side = ( ( level.time / 1200 + NPC->s.number ) & 1 ) ? 1 : -1;
+		AngleVectors( NPC->currentAngles, NULL, right, NULL );
+		VectorMA( NPC->currentOrigin, side * 48.0f, right, testPos );
+		if ( NAV_CheckAhead( NPC, testPos, tr, NPC->clipmask ) )
+		{
+			ucmd.rightmove = side * 96;
+		}
+		if ( NPC->health < (int)( NPC->max_health * 0.5f ) && dist < ( 360.0f * 360.0f ) )
+		{
+			ucmd.forwardmove = -70;
+		}
+	}
 }
 
 /*

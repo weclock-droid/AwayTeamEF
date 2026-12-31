@@ -811,7 +811,7 @@ static qboolean SmartAI_IsTacticalHumanoid( gentity_t *ent )
 
 	switch ( ent->client->playerTeam )
 	{
-	case TEAM_STARFLEET:
+	// Keep friendly TEAM_STARFLEET squadmates out of enemy cover-retreat / erratic strafe logic
 	case TEAM_SCAVENGERS:
 	case TEAM_KLINGON:
 	case TEAM_MALON:
@@ -821,6 +821,100 @@ static qboolean SmartAI_IsTacticalHumanoid( gentity_t *ent )
 		return qtrue;
 	default:
 		return qfalse;
+	}
+}
+
+/*
+-------------------------
+SmartAI_PartnerClearLineOfFire
+Gently sidestep friendly TEAM_STARFLEET squadmates out of the player's crosshair
+without breaking scripted formation or follow behavior.
+-------------------------
+*/
+static void SmartAI_PartnerClearLineOfFire( void )
+{
+	if ( !g_smartAI || !g_smartAI->integer || !NPC || !NPC->client )
+		return;
+	if ( NPC->client->playerTeam != TEAM_STARFLEET )
+		return;
+	gentity_t *player = &g_entities[0];
+	if ( !player->inuse || !player->client || player->health <= 0 )
+		return;
+
+	vec3_t toNPC, pFwd, pRight;
+	VectorSubtract( NPC->currentOrigin, player->currentOrigin, toNPC );
+	toNPC[2] = 0;
+	float dist = VectorNormalize( toNPC );
+	if ( dist < 16.0f || dist > 140.0f )
+		return;
+
+	AngleVectors( player->client->ps.viewangles, pFwd, pRight, NULL );
+	pFwd[2] = 0;
+	VectorNormalize( pFwd );
+	if ( DotProduct( toNPC, pFwd ) <= 0.85f )
+		return;
+
+	// Step away from the player's aim line if solid ground is clear
+	float sideDot = DotProduct( toNPC, pRight );
+	int side = ( sideDot >= 0.0f ) ? 1 : -1;
+	vec3_t npcRight, testPos, down;
+	trace_t tr;
+	AngleVectors( NPC->currentAngles, NULL, npcRight, NULL );
+	VectorMA( NPC->currentOrigin, side * 36.0f, npcRight, testPos );
+	if ( !NAV_CheckAhead( NPC, testPos, tr, NPC->clipmask ) )
+		return;
+	VectorCopy( testPos, down );
+	down[2] -= 48.0f;
+	gi.trace( &tr, testPos, NULL, NULL, down, NPC->s.number, MASK_SOLID );
+	if ( tr.fraction < 1.0f && !tr.startsolid )
+	{
+		ucmd.rightmove = side * 90;
+	}
+}
+
+/*
+-------------------------
+SmartAI_PartnerEnsureWeapon
+Restore a Hazard Team partner's Compression Rifle if a scripted WP_NONE/WP_TRICORDER
+sequence left them empty-handed during live combat.
+-------------------------
+*/
+void SmartAI_PartnerEnsureWeapon( void )
+{
+	if ( !g_smartAI || !g_smartAI->integer || !NPC || !NPC->client || !NPC->NPC )
+		return;
+	if ( NPC->client->playerTeam != TEAM_STARFLEET || NPC->s.number == 0 )
+		return;
+	if ( !NPC->enemy || NPC->enemy->health <= 0 )
+		return;
+	int bs = NPCInfo->behaviorState;
+	if ( bs == BS_WAIT || bs == BS_IDLE || bs == BS_SAY || bs == BS_FACE )
+		return;
+
+	int weap = NPC->client->ps.weapon;
+	if ( weap != WP_NONE && weap != WP_TRICORDER )
+		return;
+
+	qboolean isHazard = qfalse;
+	if ( NPC->client->ps.stats[STAT_WEAPONS] & ( ( 1 << WP_COMPRESSION_RIFLE ) | ( 1 << WP_PHASER ) ) )
+	{
+		isHazard = qtrue;
+	}
+	else if ( NPC->NPC_type && (
+		!Q_stricmp( NPC->NPC_type, "Chell" ) ||
+		!Q_stricmp( NPC->NPC_type, "Telsia" ) ||
+		!Q_stricmp( NPC->NPC_type, "Foster" ) ||
+		!Q_stricmp( NPC->NPC_type, "Chang" ) ||
+		!Q_stricmp( NPC->NPC_type, "Biessman" ) ||
+		!Q_stricmp( NPC->NPC_type, "Munro" ) ) )
+	{
+		isHazard = qtrue;
+	}
+
+	if ( isHazard )
+	{
+		NPC->client->ps.stats[STAT_WEAPONS] |= ( 1 << WP_COMPRESSION_RIFLE );
+		NPC_ChangeWeapon( WP_COMPRESSION_RIFLE );
 	}
 }
 
@@ -879,6 +973,10 @@ void NPC_BSRunAndShoot (void)
 
 		int monitor = NPC->cantHitEnemyCounter;
 		NPC_StandTrackAndShoot( NPCInfo->hidingGoal != NULL );
+
+		// Keep friendly Hazard Team partners armed and out of the player's line of fire
+		SmartAI_PartnerEnsureWeapon();
+		SmartAI_PartnerClearLineOfFire();
 
 		// Smart AI: subtle lateral strafing when firing from the open
 		if ( SmartAI_IsTacticalHumanoid( NPC ) && !( ucmd.forwardmove || ucmd.rightmove ) &&

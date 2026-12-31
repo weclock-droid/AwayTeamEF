@@ -443,6 +443,7 @@ void WP_FireIMOD ( gentity_t *ent, qboolean alt_fire )
 */
 
 #define SCAV_SPREAD			0.5
+extern cvar_t *g_smartAI;
 #define SCAV_VELOCITY		1500
 #define SCAV_DAMAGE			10
 
@@ -488,7 +489,7 @@ void FireScavengerBullet( gentity_t *ent, vec3_t start, vec3_t dir, qboolean gre
 			
 			// Lowering velocity seemed to help the effect look a bit cooler from 3rd person, that way you see a volley
 			//	of bullets racing at you...
-			velocity *= 0.5;
+			velocity *= ( g_smartAI && g_smartAI->integer ) ? 0.78f : 0.5f;
 		}
 		else
 		{	// Flags effect as being the full beefy version for the player
@@ -597,9 +598,10 @@ void WP_FireScavenger( gentity_t *ent, qboolean alt_fire, qboolean greyscale )
 		if ( ent->client && ent->NPC && ent->client->playerTeam == TEAM_SCAVENGERS )
 		{
 			float	xofs, yofs;
+			float	spreadScale = ( g_smartAI && g_smartAI->integer ) ? 0.75f : 1.0f;
 
-			xofs = angles[0] + ( crandom() * (SCAV_SPREAD+(ent->NPC->stats.aim*0.5)) );
-			yofs = angles[1] + ( crandom() * (SCAV_SPREAD+(ent->NPC->stats.aim*0.5)) );
+			xofs = angles[0] + ( crandom() * (SCAV_SPREAD+(ent->NPC->stats.aim*0.5)) * spreadScale );
+			yofs = angles[1] + ( crandom() * (SCAV_SPREAD+(ent->NPC->stats.aim*0.5)) * spreadScale );
 
 			VectorSet( temp_ang, xofs, yofs, angles[2] );
 		}
@@ -675,7 +677,8 @@ void FireStasisMissile( gentity_t *ent, vec3_t origin, vec3_t dir, int size )
 	bolt->s.pos.trTime = level.time;
 	VectorCopy( origin, bolt->s.pos.trBase );
 	
-	VectorScale( dir, STASIS_VELOCITY + ( 50 * size ), bolt->s.pos.trDelta );
+	float baseVel = ( !COOP_IsPlayer( ent ) && g_smartAI && g_smartAI->integer ) ? 1200.0f : (float)STASIS_VELOCITY;
+	VectorScale( dir, baseVel + ( 50 * size ), bolt->s.pos.trDelta );
 	
 	SnapVector( bolt->s.pos.trDelta );			// save net bandwidth
 	VectorCopy (origin, bolt->currentOrigin);

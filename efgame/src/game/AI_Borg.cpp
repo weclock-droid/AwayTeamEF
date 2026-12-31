@@ -158,6 +158,8 @@ Borg_Backup
 -------------------------
 */
 
+extern cvar_t *g_smartAI;
+
 void Borg_Backup( void )
 {
 	if ( NPCInfo->standTime < level.time )
@@ -229,10 +231,23 @@ void NPC_BSBorg_Weapon_Attack( void )
 		return;
 	}
 
-	//Just right, stand and fire
+	//Just right, stand and fire (Smart AI: slow menacing lateral spread so Borg form a firing line)
 	if ( NPC_FaceEnemy() )
 	{
 		Borg_Weapon_Fire( qfalse );
+	}
+
+	if ( g_smartAI && g_smartAI->integer )
+	{
+		vec3_t right, testPos;
+		trace_t tr;
+		int side = ( ( level.time / 2200 + NPC->s.number ) & 1 ) ? 1 : -1;
+		AngleVectors( NPC->currentAngles, NULL, right, NULL );
+		VectorMA( NPC->currentOrigin, side * 40.0f, right, testPos );
+		if ( NAV_CheckAhead( NPC, testPos, tr, NPC->clipmask ) )
+		{
+			ucmd.rightmove = side * 48;
+		}
 	}
 
 	NPC_UpdateAngles( qtrue, qtrue );

@@ -2157,8 +2157,13 @@ NPC_BSFormation
 -------------------------
 */
 
+extern void SmartAI_PartnerEnsureWeapon( void );
+
 void NPC_BSFormation(void)
 {
+	// Self-heal: draw rifle if a scripted WP_NONE/WP_TRICORDER left a partner unarmed in combat
+	SmartAI_PartnerEnsureWeapon();
+
 	// EFSP self-heal: if we reached BS_FORMATION but were never enlisted into the squad
 	// (orphaned: iSquadPathIndex == -1), try to join now using our real squadPath. Once
 	// enlisted this is a no-op. Throttled per-entity so a member that genuinely has no
